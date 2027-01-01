@@ -516,12 +516,18 @@
       localChannel.onmessage = (event) => {
         const data = event.data;
         if (data && data.status === 'playing' && data.state) {
-          document.getElementById('setup-screen').classList.add('hidden');
-          document.getElementById('game-screen').classList.remove('hidden');
-          window.state = data.state;
-          if (typeof renderAll === 'function') renderAll();
+          applyOnlineState(data.state);
         }
       };
+    }
+
+    function applyOnlineState(remoteState) {
+      document.getElementById('setup-screen').classList.add('hidden');
+      document.getElementById('game-screen').classList.remove('hidden');
+      if (typeof state !== 'undefined') {
+        Object.assign(state, remoteState);
+      }
+      if (typeof renderAll === 'function') renderAll();
     }
 
     window.createOnlineRoom = async function() {
@@ -609,10 +615,7 @@
         if (!snap.exists()) return;
         const data = snap.data();
         if (data.status === 'playing' && data.state) {
-          document.getElementById('setup-screen').classList.add('hidden');
-          document.getElementById('game-screen').classList.remove('hidden');
-          window.state = data.state;
-          if (typeof renderAll === 'function') renderAll();
+          applyOnlineState(data.state);
         }
       }, (err) => {
         console.error('Room sync error:', err);
@@ -1138,6 +1141,9 @@
 
       addLog(`작전 개시! 모드: ${gameMode === 'solo' ? '1인 플레이(AI 대전)' : '로컬 멀티플레이'}`, 'amber');
       beginCurrentTurn();
+      if (gameMode === 'online' && typeof window.syncGameStateOnline === 'function') {
+        window.syncGameStateOnline(state);
+      }
     }
 
     // ==================== HELPER FUNCTIONS ====================
