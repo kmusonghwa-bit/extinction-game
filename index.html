@@ -657,7 +657,20 @@
       document.getElementById('setup-screen').classList.add('hidden');
       document.getElementById('game-screen').classList.remove('hidden');
       if (typeof state !== 'undefined') {
+        const prevTurn = state.turnIndex;
+        const prevRound = state.round;
         Object.assign(state, remoteState);
+        if (typeof renderAll === 'function') renderAll();
+
+        // 방장(Host)이 다른 플레이어로부터 AI 턴을 넘겨받았을 때 자동으로 AI 턴을 실행
+        if (window.onlineSession && window.onlineSession.isHost && !state.gameOver) {
+          const curNation = state.nations && state.nations[state.turnIndex];
+          const isNewTurn = prevTurn !== state.turnIndex || prevRound !== state.round;
+          if (curNation && curNation.alive && curNation.isAI && isNewTurn) {
+            if (typeof beginCurrentTurn === 'function') beginCurrentTurn();
+          }
+        }
+        return;
       }
       if (typeof renderAll === 'function') renderAll();
     }
