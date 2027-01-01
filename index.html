@@ -175,14 +175,7 @@
               <div class="flex items-center gap-1.5">
                 <input id="join-room-code" type="text" maxlength="6" placeholder="방 코드 입력"
                   class="w-28 px-3 py-2 rounded-lg bg-zinc-900 border border-zinc-700 text-white font-hud uppercase text-xs focus:outline-none focus:border-emerald-400" />
-                <button onclick="joinOnlineRoom()" class="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition whitespace-nowrap">
-                  참가하기
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div id="online-room-status" class="hidden mt-4 pt-4 border-t border-zinc-800 space-y-2">
+          <div id="online-room-status" class="hidden mt-4 pt-4 border-t border-zinc-800 space-y-3">
             <div class="flex flex-wrap items-center justify-between gap-3">
               <div class="flex items-center gap-3">
                 <span class="text-xs text-gray-400">현재 방 코드:</span>
@@ -194,6 +187,13 @@
               </div>
               <div id="online-players-info" class="text-xs text-amber-300 font-bold">
                 대기 중... (방장이 [작전 개시]를 누르면 모두가 동시에 시작됩니다)
+              </div>
+            </div>
+            <!-- 실시간 접속자 목록 & 국가 현황 -->
+            <div class="p-3 rounded-lg bg-zinc-900/90 border border-zinc-800">
+              <div class="text-[11px] font-bold text-gray-400 mb-2">👥 현재 방 접속자 및 선택 국가</div>
+              <div id="online-players-list" class="flex flex-wrap gap-2 text-xs">
+                <!-- JS로 실시간 렌더링 -->
               </div>
             </div>
           </div>
@@ -428,6 +428,87 @@
         </div>
 
         <!-- TAB 1: Buildings -->
+        <div id="tab-panel-build" class="p-4">
+          <div id="ui-buildings-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- TAB 2: Research -->
+        <div id="tab-panel-research" class="hidden p-4 space-y-3">
+          <div id="ui-lab-locked-banner" class="p-3 rounded-lg bg-red-950/50 border border-red-500/40 text-red-200 text-xs font-bold flex items-center gap-2">
+            <span>🔒</span> 연구소(Research Lab)를 먼저 건설해야 근현대·현대 업그레이드 연구가 해금됩니다.
+          </div>
+          <div id="ui-research-grid" class="space-y-3">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+
+        <!-- TAB 3: Log -->
+        <div id="tab-panel-log" class="hidden p-4">
+          <div id="ui-log-list" class="space-y-1.5 max-h-96 overflow-y-auto font-hud text-xs">
+            <!-- Rendered by JS -->
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Sticky Bottom Turn Bar -->
+    <footer class="fixed bottom-0 inset-x-0 z-30 bg-[#0e1013]/95 backdrop-blur border-t border-zinc-800 px-4 py-3 shadow-2xl">
+      <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
+        <div id="ui-footer-status" class="text-xs text-gray-300 font-medium">
+          건설 또는 연구를 마친 뒤 [턴 종료] 버튼을 누르세요.
+        </div>
+        <button id="btn-end-turn" onclick="endTurn()" class="tac-btn w-full sm:w-auto px-8 py-2.5 rounded-lg text-sm">
+          ⏭️ 턴 종료 (다음 국가)
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- ==================== MODALS & TOAST ==================== -->
+  <!-- Event Modal -->
+  <div id="event-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+    <div class="w-full max-w-md tac-panel rounded-xl overflow-hidden border border-amber-500/70 shadow-2xl text-center p-6">
+      <div id="event-modal-icon" class="text-5xl mb-2">⚠️</div>
+      <h3 id="event-modal-title" class="text-2xl font-black text-amber-400">이벤트 발동</h3>
+      <p id="event-modal-desc" class="text-sm text-gray-300 mt-2"></p>
+      <div id="event-modal-details" class="mt-4 p-3 rounded-lg bg-zinc-950/80 border border-zinc-800 text-left text-xs text-gray-200 space-y-1"></div>
+      <button onclick="closeEventModal()" class="tac-btn w-full mt-5 py-3 rounded-lg text-sm">확인 및 다음 라운드 진행</button>
+    </div>
+  </div>
+
+  <!-- Victory Modal -->
+  <div id="victory-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/90 backdrop-blur-sm">
+    <div class="w-full max-w-lg tac-panel rounded-xl overflow-hidden border border-amber-500 shadow-2xl text-center p-6">
+      <div id="victory-icon" class="text-6xl mb-2">🏆</div>
+      <h3 id="victory-title" class="text-3xl font-black text-amber-400">승리!</h3>
+      <p id="victory-desc" class="text-sm text-gray-300 mt-2"></p>
+      <div id="victory-stats" class="mt-4 p-3 rounded-lg bg-zinc-950/80 border border-zinc-800 text-left text-xs space-y-1.5"></div>
+      <button onclick="confirmRestart()" class="tac-btn w-full mt-5 py-3 rounded-lg text-sm">새 게임 시작</button>
+    </div>
+  </div>
+
+  <!-- Quick Rules Modal -->
+  <div id="rules-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div class="w-full max-w-md tac-panel rounded-xl overflow-hidden border border-zinc-700 p-5">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="font-bold text-white">📖 핵심 규칙 요약</h3>
+        <button onclick="document.getElementById('rules-modal').classList.add('hidden')" class="text-gray-400 hover:text-white text-xl">&times;</button>
+      </div>
+      <ul class="text-xs text-gray-300 space-y-2 list-disc pl-4">
+        <li>매 턴 시작 시 보유한 건물에 따라 자원이 자동으로 수확됩니다.</li>
+        <li><strong>연구소</strong>를 건설하면 5개 분야(농업/벌목/채석/제철/금채취)의 근현대·현대 연구가 열립니다.</li>
+        <li><strong>승리 조건:</strong> 5개 분야 모두 현대(TIER 2) 단계까지 완성하거나 최후의 1국이 되면 승리!</li>
+        <li>2라운드마다 식량 유지비가 차감되고 랜덤 이벤트 카드가 발동됩니다.</li>
+      </ul>
+      <button onclick="document.getElementById('rules-modal').classList.add('hidden')" class="tac-btn w-full mt-4 py-2 rounded text-xs">닫기</button>
+    </div>
+  </div>
+
+  <!-- Toast Box -->
+  <div id="toast-box" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg bg-amber-500 text-black font-black text-xs sm:text-sm shadow-2xl border border-amber-300 whitespace-nowrap"></div>
+
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
@@ -458,6 +539,8 @@
       active: false,
       roomCode: null,
       isHost: false,
+      playerId: 'p-' + Math.random().toString(36).substring(2, 8),
+      myRoleLabel: 'P1',
       myNationId: 'korea',
       players: {}
     };
@@ -494,21 +577,64 @@
         startBtn.disabled = true;
         startBtn.innerHTML = '<span>⏳</span> 방장이 게임을 시작할 때까지 대기 중...';
         if (roleBadge) {
-          roleBadge.textContent = '👤 참가자';
+          roleBadge.textContent = `👤 ${window.onlineSession.myRoleLabel} (참가자)`;
           roleBadge.className = 'px-2 py-0.5 rounded bg-cyan-500/20 border border-cyan-500/50 text-cyan-300 text-[11px] font-bold';
         }
       } else if (window.onlineSession.active && window.onlineSession.isHost) {
         startBtn.disabled = false;
         startBtn.innerHTML = '<span>👑</span> 방장으로 작전 개시 (모두 시작)';
         if (roleBadge) {
-          roleBadge.textContent = '👑 방장 (HOST)';
+          roleBadge.textContent = '👑 P1 (방장)';
           roleBadge.className = 'px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/50 text-amber-300 text-[11px] font-bold';
         }
       } else {
         startBtn.disabled = false;
         startBtn.innerHTML = '<span>🚀</span> 작전 개시 (게임 시작)';
       }
+      renderOnlinePlayersList();
     }
+
+    function renderOnlinePlayersList() {
+      const listEl = document.getElementById('online-players-list');
+      if (!listEl) return;
+      const entries = Object.values(window.onlineSession.players || {})
+        .sort((a, b) => (a.role || '').localeCompare(b.role || ''));
+      if (entries.length === 0) {
+        listEl.innerHTML = '<span class="text-gray-500">접속자 정보를 불러오는 중...</span>';
+        return;
+      }
+      const nationMap = { australia: '🇦🇺 호주', korea: '🇰🇷 대한민국', russia: '🇷🇺 러시아', south_africa: '🇿🇦 남아공', france: '🇫🇷 프랑스' };
+      listEl.innerHTML = entries.map(p => {
+        const isMe = p.id === window.onlineSession.playerId;
+        return `<span class="px-2.5 py-1 rounded border font-bold ${
+          isMe ? 'bg-amber-500/20 border-amber-500 text-amber-300' : 'bg-zinc-800 border-zinc-700 text-gray-200'
+        }">${p.isHost ? '👑' : '👤'} ${p.role}${isMe ? '(나)' : ''} · ${nationMap[p.nationId] || p.nationId}</span>`;
+      }).join('');
+    }
+
+    window.updateOnlineMyNation = async function(nationId) {
+      window.onlineSession.myNationId = nationId;
+      if (!window.onlineSession.active || !window.onlineSession.roomCode) return;
+      const me = window.onlineSession.players[window.onlineSession.playerId];
+      if (me) {
+        me.nationId = nationId;
+      } else {
+        window.onlineSession.players[window.onlineSession.playerId] = {
+          id: window.onlineSession.playerId,
+          role: window.onlineSession.myRoleLabel,
+          isHost: window.onlineSession.isHost,
+          nationId
+        };
+      }
+      renderOnlinePlayersList();
+      if (fbDb && fbUser) {
+        const roomRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'rooms', window.onlineSession.roomCode);
+        await setDoc(roomRef, {
+          players: window.onlineSession.players,
+          updatedAt: Date.now()
+        }, { merge: true });
+      }
+    };
 
     function setupLocalChannel(code) {
       if (localChannel) localChannel.close();
@@ -535,10 +661,20 @@
       window.onlineSession.active = true;
       window.onlineSession.roomCode = code;
       window.onlineSession.isHost = true;
+      window.onlineSession.myRoleLabel = 'P1';
+      window.onlineSession.myNationId = typeof selectedNationId !== 'undefined' ? selectedNationId : 'korea';
+      window.onlineSession.players = {
+        [window.onlineSession.playerId]: {
+          id: window.onlineSession.playerId,
+          role: 'P1',
+          isHost: true,
+          nationId: window.onlineSession.myNationId
+        }
+      };
 
       document.getElementById('online-room-status').classList.remove('hidden');
       document.getElementById('display-room-code').textContent = code;
-      document.getElementById('online-players-info').textContent = '당신은 방장입니다! 친구에게 코드를 공유하고 [방장으로 작전 개시]를 누르세요.';
+      document.getElementById('online-players-info').textContent = '당신은 P1(방장)입니다! 친구에게 코드를 공유하고 [방장으로 작전 개시]를 누르세요.';
       updateStartButtonForOnline();
       setupLocalChannel(code);
 
@@ -546,12 +682,63 @@
         const roomRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'rooms', code);
         await setDoc(roomRef, {
           status: 'lobby',
-          hostId: fbUser.uid,
+          hostId: window.onlineSession.playerId,
+          players: window.onlineSession.players,
           updatedAt: Date.now()
         });
         listenToRoom(roomRef);
       }
-      if (typeof showToast === 'function') showToast(`👑 방 [${code}] 생성 완료! (당신이 방장입니다)`);
+      if (typeof showToast === 'function') showToast(`👑 방 [${code}] 생성 완료! (당신은 P1 방장)`);
+    };
+
+    window.joinOnlineRoom = async function() {
+      const code = (document.getElementById('join-room-code').value || '').trim().toUpperCase();
+      if (code.length < 4) {
+        if (typeof showToast === 'function') showToast('올바른 방 코드를 입력하세요.');
+        return;
+      }
+      window.onlineSession.active = true;
+      window.onlineSession.roomCode = code;
+      window.onlineSession.isHost = false;
+      window.onlineSession.myNationId = typeof selectedNationId !== 'undefined' ? selectedNationId : 'russia';
+
+      let existingPlayers = {};
+      if (fbDb && fbUser) {
+        const roomRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'rooms', code);
+        const snap = await getDoc(roomRef);
+        if (!snap.exists()) {
+          if (typeof showToast === 'function') showToast('존재하지 않는 방 코드입니다.');
+          return;
+        }
+        existingPlayers = snap.data().players || {};
+      }
+
+      const nextNum = Object.keys(existingPlayers).length + 1;
+      const myRole = `P${Math.min(5, nextNum)}`;
+      window.onlineSession.myRoleLabel = myRole;
+      existingPlayers[window.onlineSession.playerId] = {
+        id: window.onlineSession.playerId,
+        role: myRole,
+        isHost: false,
+        nationId: window.onlineSession.myNationId
+      };
+      window.onlineSession.players = existingPlayers;
+
+      document.getElementById('online-room-status').classList.remove('hidden');
+      document.getElementById('display-room-code').textContent = code;
+      document.getElementById('online-players-info').textContent = `당신은 ${myRole} 참가자입니다! 국가를 고르고 방장이 시작할 때까지 기다리세요.`;
+      updateStartButtonForOnline();
+      setupLocalChannel(code);
+
+      if (fbDb && fbUser) {
+        const roomRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'rooms', code);
+        await setDoc(roomRef, {
+          players: existingPlayers,
+          updatedAt: Date.now()
+        }, { merge: true });
+        listenToRoom(roomRef);
+      }
+      if (typeof showToast === 'function') showToast(`🌐 방 [${code}] 참가 완료! (당신은 ${myRole})`);
     };
 
     window.joinOnlineRoom = async function() {
@@ -614,6 +801,10 @@
       roomUnsubscribe = onSnapshot(roomRef, (snap) => {
         if (!snap.exists()) return;
         const data = snap.data();
+        if (data.players) {
+          window.onlineSession.players = data.players;
+          renderOnlinePlayersList();
+        }
         if (data.status === 'playing' && data.state) {
           applyOnlineState(data.state);
         }
@@ -1004,11 +1195,14 @@
 
     function renderSetupNations() {
       const grid = document.getElementById('setup-nations-grid');
-      if (gameMode === 'solo') {
+      if (gameMode === 'solo' || gameMode === 'online') {
+        const myRole = (gameMode === 'online' && window.onlineSession?.active)
+          ? window.onlineSession.myRoleLabel
+          : 'P1';
         grid.innerHTML = NATIONS_TEMPLATE.map(n => {
           const selected = n.id === selectedNationId;
           return `
-            <button onclick="selectedNationId='${n.id}'; renderSetupNations();"
+            <button onclick="selectedNationId='${n.id}'; if(gameMode==='online' && window.updateOnlineMyNation) window.updateOnlineMyNation('${n.id}'); renderSetupNations();"
               class="text-left p-3.5 rounded-xl border-2 transition-all ${
                 selected
                   ? 'bg-amber-500/15 border-amber-500 shadow-lg shadow-amber-500/10'
@@ -1016,7 +1210,7 @@
               }">
               <div class="flex items-center justify-between mb-2">
                 <span class="text-2xl">${n.flag}</span>
-                ${selected ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-black font-black">P1 선택됨</span>' : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-cyan-400 font-bold">AI</span>'}
+                ${selected ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-black font-black">${myRole} 내 선택</span>` : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-cyan-400 font-bold">선택 가능</span>'}
               </div>
               <div class="font-black text-white text-base mb-2">${n.name}</div>
               <div class="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-gray-400 font-hud">
