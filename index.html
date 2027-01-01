@@ -1134,229 +1134,257 @@
       activeTab: 'build',
       harvestedThisTurn: false
     };
+    let viewingNationIndex = null; // null이면 현재 턴 국가를 표시, 숫자를 넣으면 해당 국가 상황을 미리보기
 
-    // ==================== INITIALIZATION & SETUP ====================
+    // ==================== HELPER & UI UTILITIES ====================
+    function showToast(msg) {
+      const box = document.getElementById('toast-box');
+      if (!box) return;
+      box.textContent = msg;
+      box.classList.remove('hidden');
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => box.classList.add('hidden'), 2600);
+    }
+
+    function addLog(msg, color = 'gray') {
+      const now = new Date();
+      const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      state.logs.unshift({ time, msg, color });
+      if (state.logs.length > 100) state.logs.pop();
+    }
+
+    function getCurrentNation() {
+      return state.nations[state.turnIndex];
+    }
+
+    function isMyTurn() {
+      const nation = getCurrentNation();
+      if (!nation || !nation.alive || nation.isAI) return false;
+      if (window.onlineSession && window.onlineSession.active) {
+        return nation.roleLabel === window.onlineSession.myRoleLabel;
+      }
+      return true;
+    }
+
+    function getModernCount(nation) {
+      if (!nation || !nation.tech) return 0;
+      return Object.values(nation.tech).filter(lv => lv >= 2).length;
+    }
+
+    function canAfford(nation, cost) {
+      if (!cost) return true;
+      return Object.entries(cost).every(([k, v]) => (nation.resources[k] || 0) >= v);
+    }
+
+    function payCost(nation, cost) {
+      Object.entries(cost).forEach(([k, v]) => {
+        nation.resources[k] = Math.max(0, (nation.resources[k] || 0) - v);
+      });
+    }
+
+    function formatCostBadges(cost, nation) {
+      return Object.entries(cost).map(([k, v]) => {
+        const r = RESOURCES.find(x => x.key === k);
+        const ok = (nation.resources[k] || 0) >= v;
+        return `<span class="text-[10px] px-1.5 py-0.5 rounded font-hud border ${
+          ok ? 'bg-zinc-900 border-zinc-700 text-gray-200' : 'bg-red-950/50 border-red-500/40 text-red-300'
+        }">${r ? r.icon : ''}${r ? r.name : k} ${v}</span>`;
+      }).join('');
+    }
+
+    function formatYieldBadges(yieldObj) {
+      const entries = Object.entries(yieldObj || {});
+      if (entries.length === 0) return `<span class="text-[10px] text-zinc-500">특수 효과</span>`;
+      return entries.map(([k, v]) => {
+        const r = RESOURCES.find(x => x.key === k);
+        return `<span class="text-[10px] px-1.5 py-0.5 rounded font-hud bg-emerald-950/40 border border-emerald-500/30 text-emerald-300">${r ? r.icon : ''}+${v}</span>`;
+      }).join('');
+    }
+
+    function calculateNationYield(nation) {
+      const total = {};
+      RESOURCES.forEach(r => total[r.key] = 0);
+
+      BUILDINGS.forEach(b => {
+        const count = nation.buildings[b.id] || 0;
+        if (count > 0 && b.yield) {
+          Object.entries(b.yield).forEach(([k, v]) => {
+            total[k] = (total[k] || 0) + v * count;
+          });
+        }
+      });
+
+      TECH_TRACKS.forEach(track => {
+        const lv = nation.tech[track.id] || 0;
+        if (lv >= 1 && track.t1.yield) {
+          Object.entries(track.t1.yield).forEach(([k, v]) => {
+            total[k] = (total[k] || 0) + v;
+          });
+        }
+        if (lv >= 2 && track.t2.yield) {
+          Object.entries(track.t2.yield).forEach(([k, v]) => {
+            total[k] = (total[k] || 0) + v;
+          });
+        }
+      });
+
+      // Apply active event modifiers
+      const hasIceAge = state.activeModifiers.some(m => m.id === 'ice_age');
+      const hasMineCollapse = state.activeModifiers.some(m => m.id === 'mine_collapse');
+      if (hasIceAge) {
+        total.food = Math.floor(total.food * 0.5);
+        total.wood = Math.floor(total.wood * 0.5);
+        total.animal = Math.floor(total.animal * 0.5);
+      }
+      if (hasMineCollapse) {
+        total.iron = Math.floor(total.iron * 0.5);
+        total.gold = Math.floor(total.gold * 0.5);
+        total.stone = Math.floor(total.stone * 0.5);
+      }
+
+      return total;
+    }
+
+    // ==================== SETUP SCREEN ====================
     function setGameMode(mode) {
       playSfx('click');
       gameMode = mode;
-      const soloBtn = document.getElementById('mode-solo-btn');
-      const localBtn = document.getElementById('mode-local-btn');
-      const onlineBtn = document.getElementById('mode-online-btn');
-      const onlinePanel = document.getElementById('online-lobby-panel');
+      const buttons = {
+        solo: document.getElementById('mode-solo-btn'),
+        local: document.getElementById('mode-local-btn'),
+        online: document.getElementById('mode-online-btn')
+      };
+      Object.entries(buttons).forEach(([k, btn]) => {
+        if (!btn) return;
+        if (k === mode) {
+          btn.className = 'flex-1 max-w-xs mx-auto sm:mx-0 px-5 py-3.5 rounded-lg border-2 transition-all font-bold text-sm flex items-center justify-center gap-2 bg-amber-500/15 border-amber-500 text-amber-300 shadow-lg';
+        } else {
+          btn.className = 'flex-1 max-w-xs mx-auto sm:mx-0 px-5 py-3.5 rounded-lg border-2 transition-all font-bold text-sm flex items-center justify-center gap-2 bg-zinc-900/80 border-zinc-700 text-gray-400 hover:border-zinc-500';
+        }
+      });
+
+      const lobby = document.getElementById('online-lobby-panel');
+      if (lobby) lobby.classList.toggle('hidden', mode !== 'online');
+
       const label = document.getElementById('nation-select-label');
-
-      const inactiveClass = 'flex-1 max-w-xs mx-auto sm:mx-0 px-5 py-3.5 rounded-lg border-2 transition-all font-bold text-sm flex items-center justify-center gap-2 bg-zinc-900/80 border-zinc-700 text-gray-400 hover:border-zinc-500';
-      soloBtn.className = inactiveClass;
-      localBtn.className = inactiveClass;
-      onlineBtn.className = inactiveClass;
-      onlinePanel.classList.add('hidden');
-
-      if (mode === 'solo') {
-        soloBtn.className = 'flex-1 max-w-xs mx-auto sm:mx-0 px-5 py-3.5 rounded-lg border-2 transition-all font-bold text-sm flex items-center justify-center gap-2 bg-amber-500/15 border-amber-500 text-amber-300 shadow-lg';
-        label.textContent = '지휘할 국가를 선택하세요 (나머지 4개국은 AI가 담당)';
-      } else if (mode === 'local') {
-        localBtn.className = 'flex-1 max-w-xs mx-auto sm:mx-0 px-5 py-3.5 rounded-lg border-2 transition-all font-bold text-sm flex items-center justify-center gap-2 bg-cyan-500/15 border-cyan-500 text-cyan-300 shadow-lg';
-        label.textContent = '각 국가를 클릭해 플레이어(P1~P5) 또는 AI를 지정하세요 (선택한 인원만 직접 조작)';
-      } else {
-        onlineBtn.className = 'flex-1 max-w-xs mx-auto sm:mx-0 px-5 py-3.5 rounded-lg border-2 transition-all font-bold text-sm flex items-center justify-center gap-2 bg-emerald-500/15 border-emerald-500 text-emerald-300 shadow-lg';
-        onlinePanel.classList.remove('hidden');
-        label.textContent = '온라인 게임에서 지휘할 국가를 선택하세요';
+      if (label) {
+        if (mode === 'solo') label.textContent = '지휘할 국가를 선택하세요 (나머지 4개국은 AI가 담당)';
+        else if (mode === 'local') label.textContent = '각 국가를 클릭해 플레이어(P1~P5) 또는 AI를 지정하세요';
+        else label.textContent = '온라인 방에서 플레이할 내 국가를 선택하세요';
       }
       renderSetupNations();
     }
 
-    function setLocalRole(nationId, role) {
+    function selectNation(id) {
       playSfx('click');
-      localAssignments[nationId] = role;
+      if (gameMode === 'local') {
+        const order = ['AI', 'P1', 'P2', 'P3', 'P4', 'P5'];
+        const cur = localAssignments[id] || 'AI';
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        localAssignments[id] = next;
+      } else {
+        selectedNationId = id;
+        if (gameMode === 'online' && typeof window.updateOnlineMyNation === 'function') {
+          window.updateOnlineMyNation(id);
+        }
+      }
       renderSetupNations();
     }
 
     function renderSetupNations() {
       const grid = document.getElementById('setup-nations-grid');
-      if (gameMode === 'solo' || gameMode === 'online') {
-        const myRole = (gameMode === 'online' && window.onlineSession?.active)
-          ? window.onlineSession.myRoleLabel
-          : 'P1';
-        grid.innerHTML = NATIONS_TEMPLATE.map(n => {
-          const selected = n.id === selectedNationId;
-          return `
-            <button onclick="selectedNationId='${n.id}'; if(gameMode==='online' && window.updateOnlineMyNation) window.updateOnlineMyNation('${n.id}'); renderSetupNations();"
-              class="text-left p-3.5 rounded-xl border-2 transition-all ${
-                selected
-                  ? 'bg-amber-500/15 border-amber-500 shadow-lg shadow-amber-500/10'
-                  : 'bg-zinc-900/80 border-zinc-800 hover:border-zinc-600'
-              }">
-              <div class="flex items-center justify-between mb-2">
+      if (!grid) return;
+      grid.innerHTML = NATIONS_TEMPLATE.map(n => {
+        const isSelected = gameMode !== 'local' && selectedNationId === n.id;
+        const localRole = localAssignments[n.id] || 'AI';
+        const badgeText = gameMode === 'local'
+          ? (localRole === 'AI' ? 'AI' : localRole)
+          : (isSelected ? '선택됨' : 'AI');
+        const activeStyle = (gameMode === 'local' ? localRole !== 'AI' : isSelected)
+          ? 'border-amber-500 bg-amber-500/10 ring-1 ring-amber-500/50'
+          : 'border-zinc-800 bg-zinc-900/70 hover:border-zinc-600';
+
+        return `
+          <button type="button" onclick="selectNation('${n.id}')" class="text-left rounded-xl p-3.5 border-2 transition cursor-pointer ${activeStyle}">
+            <div class="flex items-center justify-between mb-2">
+              <div class="flex items-center gap-2">
                 <span class="text-2xl">${n.flag}</span>
-                ${selected ? `<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500 text-black font-black">${myRole} 내 선택</span>` : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-zinc-800 text-cyan-400 font-bold">선택 가능</span>'}
+                <span class="font-bold text-white text-sm">${n.name}</span>
               </div>
-              <div class="font-black text-white text-base mb-2">${n.name}</div>
-              <div class="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-gray-400 font-hud">
-                <span>철 <b class="text-gray-200">${n.resources.iron}</b></span>
-                <span>금 <b class="text-yellow-300">${n.resources.gold}</b></span>
-                <span>나무 <b class="text-amber-500">${n.resources.wood}</b></span>
-                <span>동물 <b class="text-orange-300">${n.resources.animal}</b></span>
-                <span>돌 <b class="text-zinc-300">${n.resources.stone}</b></span>
-                <span>노동 <b class="text-cyan-300">${n.resources.labor}</b></span>
-                <span>돈 <b class="text-emerald-400">${n.resources.money}</b></span>
-                <span>식량 <b class="text-lime-400">${n.resources.food}</b></span>
-              </div>
-            </button>
-          `;
-        }).join('');
-      } else {
-        const roles = ['P1', 'P2', 'P3', 'P4', 'P5', 'AI'];
-        grid.innerHTML = NATIONS_TEMPLATE.map(n => {
-          const currentRole = localAssignments[n.id] || 'AI';
-          const isHuman = currentRole !== 'AI';
-          return `
-            <div class="text-left p-3.5 rounded-xl border-2 transition-all ${
-              isHuman
-                ? 'bg-cyan-500/10 border-cyan-500 shadow-lg shadow-cyan-500/10'
-                : 'bg-zinc-900/80 border-zinc-800'
-            }">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-2xl">${n.flag}</span>
-                <span class="text-[10px] px-1.5 py-0.5 rounded font-black font-hud ${
-                  isHuman ? 'bg-cyan-500 text-black' : 'bg-zinc-800 text-gray-400'
-                }">${currentRole}</span>
-              </div>
-              <div class="font-black text-white text-base mb-2">${n.name}</div>
-              <select onchange="setLocalRole('${n.id}', this.value)"
-                class="w-full mb-2.5 px-2 py-1.5 rounded bg-zinc-950 border border-zinc-700 text-xs font-bold ${isHuman ? 'text-cyan-300 border-cyan-500/60' : 'text-gray-400'} focus:outline-none focus:border-cyan-400">
-                ${roles.map(r => `<option value="${r}" ${currentRole === r ? 'selected' : ''}>${r === 'AI' ? '🤖 AI 조종' : `👤 플레이어 ${r.slice(1)} (${r})`}</option>`).join('')}
-              </select>
-              <div class="grid grid-cols-2 gap-x-2 gap-y-1 text-[11px] text-gray-400 font-hud">
-                <span>철 <b class="text-gray-200">${n.resources.iron}</b></span>
-                <span>금 <b class="text-yellow-300">${n.resources.gold}</b></span>
-                <span>나무 <b class="text-amber-500">${n.resources.wood}</b></span>
-                <span>동물 <b class="text-orange-300">${n.resources.animal}</b></span>
-                <span>돌 <b class="text-zinc-300">${n.resources.stone}</b></span>
-                <span>노동 <b class="text-cyan-300">${n.resources.labor}</b></span>
-                <span>돈 <b class="text-emerald-400">${n.resources.money}</b></span>
-                <span>식량 <b class="text-lime-400">${n.resources.food}</b></span>
-              </div>
+              <span class="text-[10px] px-2 py-0.5 rounded font-hud font-bold ${
+                (gameMode === 'local' ? localRole !== 'AI' : isSelected)
+                  ? 'bg-amber-500 text-black'
+                  : 'bg-zinc-800 text-gray-400'
+              }">${badgeText}</span>
             </div>
-          `;
-        }).join('');
-      }
+            <div class="grid grid-cols-2 gap-1 text-[10px] text-gray-300 font-hud">
+              <span>⚙️철 ${n.resources.iron}</span>
+              <span>🪙금 ${n.resources.gold}</span>
+              <span>🪵나무 ${n.resources.wood}</span>
+              <span>🪨돌 ${n.resources.stone}</span>
+              <span>👷노동 ${n.resources.labor}</span>
+              <span>💵돈 ${n.resources.money}</span>
+              <span>🐄동물 ${n.resources.animal}</span>
+              <span>🌾식량 ${n.resources.food}</span>
+            </div>
+          </button>
+        `;
+      }).join('');
     }
 
     function startGame() {
-      if (gameMode === 'online' && window.onlineSession?.active && !window.onlineSession.isHost) {
-        showToast('방장만 게임을 시작할 수 있습니다!');
+      playSfx('click');
+      const isOnline = gameMode === 'online' && window.onlineSession && window.onlineSession.active;
+      if (isOnline && !window.onlineSession.isHost) {
+        showToast('방장이 게임을 시작할 때까지 기다려주세요.');
         return;
       }
-      playSfx('victory');
-      let ordered = [];
 
-      if (gameMode === 'solo') {
-        ordered = [
-          ...NATIONS_TEMPLATE.filter(n => n.id === selectedNationId),
-          ...NATIONS_TEMPLATE.filter(n => n.id !== selectedNationId)
-        ];
-        state.nations = ordered.map((n, idx) => ({
-          id: n.id,
-          name: n.name,
-          flag: n.flag,
-          roleLabel: idx === 0 ? 'P1' : 'AI',
-          ownerId: idx === 0 ? 'local-p1' : null,
-          isAI: idx !== 0,
-          alive: true,
-          resources: { ...n.resources },
-          buildings: {
-            animal_farm: 0, farm: 0, logging: 0, quarry: 0,
-            house: 0, steelworks: 0, gold_panning: 0, research_lab: 0
-          },
-          tech: { agri: 0, logging: 0, quarry: 0, steel: 0, gold: 0 }
-        }));
-      } else if (gameMode === 'online') {
-        // 온라인 접속자 목록(P1, P2...)을 기준으로 각자 선택한 국가를 정확히 매핑
-        const onlinePlayers = Object.values(window.onlineSession.players || {})
-          .sort((a, b) => (a.role || '').localeCompare(b.role || ''));
-
-        const takenNationIds = new Set();
-        const humanNations = [];
-
-        onlinePlayers.forEach(p => {
-          let targetId = p.nationId;
-          // 중복 선택 방지: 이미 다른 사람이 고른 국가면 남은 국가 자동 배정
-          if (takenNationIds.has(targetId)) {
-            const fallback = NATIONS_TEMPLATE.find(nt => !takenNationIds.has(nt.id));
-            if (fallback) targetId = fallback.id;
-          }
-          const tpl = NATIONS_TEMPLATE.find(nt => nt.id === targetId);
-          if (tpl) {
-            takenNationIds.add(tpl.id);
-            humanNations.push({
-              id: tpl.id,
-              name: tpl.name,
-              flag: tpl.flag,
-              roleLabel: p.role || 'P1',
-              ownerId: p.id,
-              isAI: false,
-              alive: true,
-              resources: { ...tpl.resources },
-              buildings: {
-                animal_farm: 0, farm: 0, logging: 0, quarry: 0,
-                house: 0, steelworks: 0, gold_panning: 0, research_lab: 0
-              },
-              tech: { agri: 0, logging: 0, quarry: 0, steel: 0, gold: 0 }
-            });
-          }
-        });
-
-        const aiNations = NATIONS_TEMPLATE
-          .filter(nt => !takenNationIds.has(nt.id))
-          .map(tpl => ({
-            id: tpl.id,
-            name: tpl.name,
-            flag: tpl.flag,
-            roleLabel: 'AI',
-            ownerId: null,
-            isAI: true,
-            alive: true,
-            resources: { ...tpl.resources },
-            buildings: {
-              animal_farm: 0, farm: 0, logging: 0, quarry: 0,
-              house: 0, steelworks: 0, gold_panning: 0, research_lab: 0
-            },
-            tech: { agri: 0, logging: 0, quarry: 0, steel: 0, gold: 0 }
-          }));
-
-        state.nations = [...humanNations, ...aiNations];
-      } else {
-        // Order humans first (P1 -> P5), then AI
-        const humans = NATIONS_TEMPLATE
-          .filter(n => (localAssignments[n.id] || 'AI') !== 'AI')
-          .sort((a, b) => localAssignments[a.id].localeCompare(localAssignments[b.id]));
-        const ais = NATIONS_TEMPLATE.filter(n => (localAssignments[n.id] || 'AI') === 'AI');
-        ordered = [...humans, ...ais];
-
-        if (humans.length === 0) {
-          showToast('최소 1개 이상의 플레이어(P1~P5)를 지정하세요!');
-          return;
-        }
-
-        state.nations = ordered.map(n => {
-          const role = localAssignments[n.id] || 'AI';
-          return {
-            id: n.id,
-            name: n.name,
-            flag: n.flag,
-            roleLabel: role,
-            ownerId: null,
-            isAI: role === 'AI',
-            alive: true,
-            resources: { ...n.resources },
-            buildings: {
-              animal_farm: 0, farm: 0, logging: 0, quarry: 0,
-              house: 0, steelworks: 0, gold_panning: 0, research_lab: 0
-            },
-            tech: { agri: 0, logging: 0, quarry: 0, steel: 0, gold: 0 }
-          };
+      const roleByNation = {};
+      if (isOnline) {
+        Object.values(window.onlineSession.players || {}).forEach(p => {
+          roleByNation[p.nationId] = p.role;
         });
       }
+
+      state.nations = NATIONS_TEMPLATE.map(t => {
+        const buildings = {};
+        BUILDINGS.forEach(b => buildings[b.id] = 0);
+        const tech = {};
+        TECH_TRACKS.forEach(tr => tech[tr.id] = 0);
+
+        let isAI = true;
+        let roleLabel = 'AI';
+        if (gameMode === 'solo') {
+          if (t.id === selectedNationId) {
+            isAI = false;
+            roleLabel = 'P1';
+          }
+        } else if (gameMode === 'local') {
+          const r = localAssignments[t.id] || 'AI';
+          if (r !== 'AI') {
+            isAI = false;
+            roleLabel = r;
+          }
+        } else if (isOnline) {
+          if (roleByNation[t.id]) {
+            isAI = false;
+            roleLabel = roleByNation[t.id];
+          }
+        }
+
+        return {
+          id: t.id,
+          name: t.name,
+          flag: t.flag,
+          resources: { ...t.resources },
+          buildings,
+          tech,
+          alive: true,
+          isAI,
+          roleLabel
+        };
+      });
 
       state.round = 1;
       state.turnIndex = 0;
@@ -1364,172 +1392,257 @@
       state.logs = [];
       state.gameOver = false;
       state.harvestedThisTurn = false;
+      viewingNationIndex = null;
 
+      addLog('🚀 작전이 개시되었습니다! 5개의 현대 건물을 먼저 완성하세요.', 'amber');
       document.getElementById('setup-screen').classList.add('hidden');
       document.getElementById('game-screen').classList.remove('hidden');
 
-      const modeText = gameMode === 'solo' ? '1인 플레이(AI 대전)' : gameMode === 'online' ? '온라인 멀티플레이' : '로컬 멀티플레이';
-      addLog(`작전 개시! 모드: ${modeText}`, 'amber');
       beginCurrentTurn();
-      if (gameMode === 'online' && typeof window.syncGameStateOnline === 'function') {
+      if (isOnline && typeof window.syncGameStateOnline === 'function') {
         window.syncGameStateOnline(state);
       }
     }
 
-    // ==================== HELPER FUNCTIONS ====================
-    function getCurrentNation() {
-      return state.nations[state.turnIndex];
+    // ==================== ACTIONS ====================
+    function buildBuilding(id) {
+      if (!isMyTurn() || state.gameOver) return;
+      const nation = getCurrentNation();
+      const b = BUILDINGS.find(x => x.id === id);
+      if (!b) return;
+      if (b.maxCount && nation.buildings[id] >= b.maxCount) return;
+      if (!canAfford(nation, b.cost)) {
+        showToast('자원이 부족합니다!');
+        return;
+      }
+      payCost(nation, b.cost);
+      nation.buildings[id] = (nation.buildings[id] || 0) + 1;
+      playSfx('build');
+      addLog(`${nation.flag} ${nation.name}: ${b.icon} ${b.name} 건설 완료!`, 'amber');
+      showToast(`${b.icon} ${b.name} 건설 완료!`);
+      renderAll();
+      if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
+        window.syncGameStateOnline(state);
+      }
     }
 
-    // 현재 턴이 내 차례인지 확인 (온라인 멀티플레이 조작 잠금용)
-    function isMyTurn() {
+    function upgradeTech(trackId, tier) {
+      if (!isMyTurn() || state.gameOver) return;
       const nation = getCurrentNation();
-      if (!nation || nation.isAI || state.gameOver) return false;
-      if (window.onlineSession && window.onlineSession.active) {
-        return nation.ownerId === window.onlineSession.playerId;
+      if (nation.buildings.research_lab <= 0) {
+        showToast('먼저 연구소를 건설해야 합니다!');
+        return;
+      }
+      const track = TECH_TRACKS.find(x => x.id === trackId);
+      if (!track) return;
+      const curLv = nation.tech[trackId] || 0;
+      if (tier !== curLv + 1) return;
+      const data = tier === 1 ? track.t1 : track.t2;
+      if (!canAfford(nation, data.cost)) {
+        showToast('자원이 부족합니다!');
+        return;
+      }
+      payCost(nation, data.cost);
+      nation.tech[trackId] = tier;
+      playSfx('research');
+      addLog(`${nation.flag} ${nation.name}: 🔬 ${data.name} 연구 완료!`, 'cyan');
+      showToast(`🔬 ${data.name} 완료!`);
+      if (!checkVictory()) {
+        renderAll();
+        if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
+          window.syncGameStateOnline(state);
+        }
+      }
+    }
+
+    function switchTab(tab) {
+      playSfx('click');
+      state.activeTab = tab;
+      ['build', 'research', 'log'].forEach(t => {
+        const panel = document.getElementById(`tab-panel-${t}`);
+        const btn = document.getElementById(`tab-btn-${t}`);
+        if (panel) panel.classList.toggle('hidden', t !== tab);
+        if (btn) {
+          btn.className = t === tab
+            ? 'flex-1 py-3 px-3 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border-b-2 border-amber-500 text-amber-400 bg-amber-500/5 transition'
+            : 'flex-1 py-3 px-3 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border-b-2 border-transparent text-gray-400 hover:text-gray-200 transition';
+        }
+      });
+    }
+
+    function endTurn() {
+      if (!isMyTurn() || state.gameOver) return;
+      playSfx('click');
+      viewingNationIndex = null;
+      if (checkVictory()) return;
+      advanceToNextAliveNation();
+      if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
+        window.syncGameStateOnline(state);
+      }
+    }
+
+    function advanceToNextAliveNation() {
+      let nextIdx = state.turnIndex;
+      let wrapped = false;
+      for (let i = 0; i < state.nations.length; i++) {
+        nextIdx = (nextIdx + 1) % state.nations.length;
+        if (nextIdx === 0) wrapped = true;
+        if (state.nations[nextIdx].alive) break;
+      }
+
+      state.turnIndex = nextIdx;
+      state.harvestedThisTurn = false;
+
+      if (wrapped) {
+        state.round += 1;
+        state.activeModifiers.forEach(m => m.roundsLeft -= 1);
+        state.activeModifiers = state.activeModifiers.filter(m => m.roundsLeft > 0);
+        if (state.round > 1 && (state.round - 1) % 2 === 0) {
+          triggerUpkeepAndEvent();
+          return;
+        }
+      }
+      beginCurrentTurn();
+    }
+
+    function triggerUpkeepAndEvent() {
+      const details = [];
+      const upkeep = gameSettings.foodUpkeep;
+      if (upkeep > 0) {
+        state.nations.filter(n => n.alive).forEach(n => {
+          n.resources.food -= upkeep;
+          if (n.resources.food < 0) {
+            n.alive = false;
+            n.resources.food = 0;
+            playSfx('eliminate');
+            details.push(`${n.flag} ${n.name}: 식량 고갈로 멸망!`);
+            addLog(`☠️ ${n.flag} ${n.name}이(가) 식량 부족으로 멸망했습니다.`, 'red');
+          } else {
+            details.push(`${n.flag} ${n.name}: 식량 -${upkeep} (잔여 ${n.resources.food})`);
+          }
+        });
+      }
+
+      const enabled = EVENT_CARDS.filter(ev => gameSettings.enabledEvents[ev.id]);
+      if (enabled.length > 0 && state.nations.filter(n => n.alive).length > 1) {
+        const ev = enabled[Math.floor(Math.random() * enabled.length)];
+        document.getElementById('event-modal-icon').textContent = ev.icon;
+        document.getElementById('event-modal-title').textContent = `이벤트: ${ev.name}`;
+        document.getElementById('event-modal-desc').textContent = ev.desc;
+
+        if (ev.id === 'ice_age' || ev.id === 'mine_collapse') {
+          state.activeModifiers.push({ id: ev.id, name: ev.name, icon: ev.icon, roundsLeft: 2 });
+          playSfx('event_bad');
+          details.push(`${ev.icon} ${ev.name} 효과 2라운드 지속`);
+        } else if (ev.id === 'bumper_harvest') {
+          state.nations.filter(n => n.alive).forEach(n => n.resources.food += 15);
+          playSfx('event_good');
+          details.push('모든 생존 국가 식량 +15');
+        } else if (ev.id === 'bad_harvest') {
+          state.nations.filter(n => n.alive).forEach(n => n.resources.food = Math.max(0, n.resources.food - 15));
+          playSfx('event_bad');
+          details.push('모든 생존 국가 식량 -15');
+        } else if (ev.id === 'economic_crisis') {
+          state.nations.filter(n => n.alive).forEach(n => n.resources.money = Math.max(0, n.resources.money - 20));
+          playSfx('event_bad');
+          details.push('모든 생존 국가 돈 -20');
+        } else if (ev.id === 'world_war') {
+          const alive = state.nations.filter(n => n.alive);
+          const lowest = alive.reduce((min, n) => n.resources.labor < min.resources.labor ? n : min, alive[0]);
+          if (lowest) {
+            lowest.alive = false;
+            playSfx('eliminate');
+            details.push(`⚔️ ${lowest.flag} ${lowest.name} 노동력 최하위로 탈락!`);
+          }
+        }
+        addLog(`🃏 이벤트 발동: ${ev.icon} ${ev.name}`, 'amber');
+        document.getElementById('event-modal-details').innerHTML = details.map(d => `<div>• ${d}</div>`).join('');
+        document.getElementById('event-modal').classList.remove('hidden');
+        renderAll();
+        return;
+      }
+
+      if (!checkVictory()) beginCurrentTurn();
+    }
+
+    function closeEventModal() {
+      document.getElementById('event-modal').classList.add('hidden');
+      if (!checkVictory()) beginCurrentTurn();
+    }
+
+    function runAITurn(nation) {
+      if (nation.buildings.research_lab === 0) {
+        const lab = BUILDINGS.find(b => b.id === 'research_lab');
+        if (lab && canAfford(nation, lab.cost)) {
+          payCost(nation, lab.cost);
+          nation.buildings.research_lab = 1;
+          addLog(`${nation.flag} ${nation.name}(AI): 🔬 연구소 건설`, 'cyan');
+        }
+      }
+      if (nation.buildings.research_lab > 0) {
+        for (const track of TECH_TRACKS) {
+          const lv = nation.tech[track.id] || 0;
+          const target = lv === 0 ? track.t1 : lv === 1 ? track.t2 : null;
+          if (target && canAfford(nation, target.cost)) {
+            payCost(nation, target.cost);
+            nation.tech[track.id] = lv + 1;
+            addLog(`${nation.flag} ${nation.name}(AI): 🔬 ${target.name} 연구`, 'cyan');
+            return;
+          }
+        }
+      }
+      const priority = nation.resources.food < 40
+        ? ['farm', 'house', 'logging', 'quarry', 'steelworks', 'gold_panning', 'animal_farm']
+        : ['house', 'steelworks', 'gold_panning', 'logging', 'quarry', 'farm', 'animal_farm'];
+      for (const bid of priority) {
+        const b = BUILDINGS.find(x => x.id === bid);
+        if (b && !(b.maxCount && nation.buildings[bid] >= b.maxCount) && canAfford(nation, b.cost)) {
+          payCost(nation, b.cost);
+          nation.buildings[bid] = (nation.buildings[bid] || 0) + 1;
+          addLog(`${nation.flag} ${nation.name}(AI): ${b.icon} ${b.name} 건설`, 'gray');
+          break;
+        }
+      }
+    }
+
+    function checkVictory() {
+      const alive = state.nations.filter(n => n.alive);
+      const techWinner = alive.find(n => getModernCount(n) >= 5);
+      const winner = techWinner || (alive.length === 1 ? alive[0] : null);
+      if (!winner) return false;
+
+      state.gameOver = true;
+      playSfx('victory');
+      document.getElementById('victory-title').textContent = `${winner.flag} ${winner.name} 승리!`;
+      document.getElementById('victory-desc').textContent = techWinner
+        ? '5개 분야의 모든 현대 건물을 완성하여 인류의 미래를 확보했습니다!'
+        : '치열한 생존 경쟁 끝에 최후의 생존 국가가 되었습니다!';
+      document.getElementById('victory-stats').innerHTML = state.nations.map(n => `
+        <div class="flex items-center justify-between">
+          <span>${n.flag} ${n.name} (${n.roleLabel || 'AI'})</span>
+          <span class="${n.alive ? 'text-amber-400' : 'text-red-400'}">${n.alive ? `현대 ${getModernCount(n)}/5 · 식량 ${n.resources.food}` : '멸망'}</span>
+        </div>
+      `).join('');
+      document.getElementById('victory-modal').classList.remove('hidden');
+      if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
+        window.syncGameStateOnline(state);
       }
       return true;
     }
 
-    function getModernCount(nation) {
-      return Object.values(nation.tech).filter(v => v === 2).length;
+    function showRulesQuickModal() {
+      playSfx('click');
+      document.getElementById('rules-modal').classList.remove('hidden');
     }
 
-    function canAfford(nation, cost) {
-      return Object.entries(cost).every(([k, v]) => (nation.resources[k] || 0) >= v);
-    }
-
-    function payCost(nation, cost) {
-      Object.entries(cost).forEach(([k, v]) => {
-        nation.resources[k] -= v;
-      });
-    }
-
-    function formatCostBadges(cost, nation = null) {
-      return Object.entries(cost).map(([k, v]) => {
-        const r = RESOURCES.find(x => x.key === k);
-        const ok = !nation || nation.resources[k] >= v;
-        return `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-hud border ${
-          ok ? 'bg-zinc-800/90 border-zinc-700 text-gray-200' : 'bg-red-950/60 border-red-500/50 text-red-300'
-        }">${r.icon} ${r.name} ${v}</span>`;
-      }).join('');
-    }
-
-    function formatYieldBadges(yieldObj) {
-      const entries = Object.entries(yieldObj);
-      if (!entries.length) return `<span class="text-[11px] text-cyan-400 font-bold">기술 업그레이드 해금</span>`;
-      return entries.map(([k, v]) => {
-        const r = RESOURCES.find(x => x.key === k);
-        return `<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-hud bg-emerald-950/50 border border-emerald-700/40 text-emerald-300">${r.icon} +${v}</span>`;
-      }).join('');
-    }
-
-    function calculateNationYield(nation) {
-      const y = { iron: 0, gold: 0, wood: 0, animal: 0, stone: 0, labor: 0, money: 0, food: 0 };
-
-      // House always yields
-      y.labor += nation.buildings.house * 5;
-
-      // Agriculture Track
-      if (nation.tech.agri === 0) {
-        y.food += nation.buildings.farm * 10;
-        y.money += nation.buildings.farm * 5;
-        y.animal += nation.buildings.animal_farm * 5;
-        y.money += nation.buildings.animal_farm * 5;
-      } else if (nation.tech.agri === 1) {
-        const count = Math.max(1, nation.buildings.farm + nation.buildings.animal_farm);
-        y.food += count * 20;
-        y.money += count * 10;
-        y.animal += count * 5;
-      } else if (nation.tech.agri === 2) {
-        const count = Math.max(1, nation.buildings.farm + nation.buildings.animal_farm);
-        y.food += count * 40;
-        y.money += count * 25;
-        y.animal += count * 15;
-      }
-
-      // Logging Track
-      if (nation.tech.logging === 0) {
-        y.wood += nation.buildings.logging * 5;
-      } else if (nation.tech.logging === 1) {
-        const count = Math.max(1, nation.buildings.logging);
-        y.wood += count * 15;
-        y.labor += count * 5;
-      } else if (nation.tech.logging === 2) {
-        const count = Math.max(1, nation.buildings.logging);
-        y.wood += count * 35;
-        y.labor += count * 10;
-      }
-
-      // Quarry Track
-      if (nation.tech.quarry === 0) {
-        y.stone += nation.buildings.quarry * 5;
-      } else if (nation.tech.quarry === 1) {
-        const count = Math.max(1, nation.buildings.quarry);
-        y.stone += count * 15;
-        y.labor += count * 5;
-      } else if (nation.tech.quarry === 2) {
-        const count = Math.max(1, nation.buildings.quarry);
-        y.stone += count * 35;
-        y.labor += count * 10;
-      }
-
-      // Steel Track
-      if (nation.tech.steel === 0) {
-        y.iron += nation.buildings.steelworks * 5;
-      } else if (nation.tech.steel === 1) {
-        const count = Math.max(1, nation.buildings.steelworks);
-        y.iron += count * 15;
-        y.money += count * 5;
-      } else if (nation.tech.steel === 2) {
-        const count = Math.max(1, nation.buildings.steelworks);
-        y.iron += count * 35;
-        y.money += count * 15;
-      }
-
-      // Gold Track
-      if (nation.tech.gold === 0) {
-        y.gold += nation.buildings.gold_panning * 5;
-        y.money += nation.buildings.gold_panning * 10;
-      } else if (nation.tech.gold === 1) {
-        const count = Math.max(1, nation.buildings.gold_panning);
-        y.gold += count * 15;
-        y.money += count * 15;
-      } else if (nation.tech.gold === 2) {
-        const count = Math.max(1, nation.buildings.gold_panning);
-        y.gold += count * 35;
-        y.money += count * 30;
-      }
-
-      // Apply Event Modifiers
-      const hasIce = state.activeModifiers.some(m => m.id === 'ice_age');
-      const hasCollapse = state.activeModifiers.some(m => m.id === 'mine_collapse');
-      if (hasIce) {
-        y.food = Math.max(0, y.food - 5);
-        y.wood = Math.max(0, y.wood - 5);
-        y.animal = Math.max(0, y.animal - 5);
-      }
-      if (hasCollapse) {
-        y.iron = Math.max(0, y.iron - 5);
-        y.gold = Math.max(0, y.gold - 5);
-        y.stone = Math.max(0, y.stone - 5);
-      }
-
-      return y;
-    }
-
-    function addLog(msg, color = 'gray') {
-      const time = `R${state.round}`;
-      state.logs.unshift({ time, msg, color });
-      if (state.logs.length > 60) state.logs.pop();
-    }
-
-    function showToast(msg) {
-      const box = document.getElementById('toast-box');
-      box.textContent = msg;
-      box.classList.remove('hidden');
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => box.classList.add('hidden'), 2400);
+    function confirmRestart() {
+      playSfx('click');
+      document.getElementById('victory-modal').classList.add('hidden');
+      document.getElementById('game-screen').classList.add('hidden');
+      document.getElementById('setup-screen').classList.remove('hidden');
+      state.gameOver = false;
+      viewingNationIndex = null;
+      renderSetupNations();
     }
 
     // ==================== TURN & EVENT FLOW ====================
@@ -1540,6 +1653,9 @@
         advanceToNextAliveNation();
         return;
       }
+
+      const isOnline = window.onlineSession && window.onlineSession.active;
+      const amHost = !isOnline || window.onlineSession.isHost;
 
       // Harvest resources at start of turn (only once per turn)
       if (!state.harvestedThisTurn) {
@@ -1564,15 +1680,15 @@
           note.textContent = `보유 건물이 없어 생산된 자원이 없습니다.`;
         }
 
-        if (gameMode === 'online' && typeof window.syncGameStateOnline === 'function') {
+        if (isOnline && typeof window.syncGameStateOnline === 'function') {
           window.syncGameStateOnline(state);
         }
       }
 
       renderAll();
 
-      // If AI nation, execute AI turn automatically
-      if (nation.isAI) {
+      // If AI nation: 온라인에서는 방장(Host)만 AI 턴을 실행해 충돌을 방지합니다.
+      if (nation.isAI && amHost) {
         document.getElementById('btn-end-turn').disabled = true;
         document.getElementById('ui-footer-status').textContent = `${nation.name}(AI)가 전략을 수행 중입니다...`;
         setTimeout(() => {
@@ -1581,352 +1697,38 @@
           document.getElementById('ui-footer-status').textContent = `건설 또는 연구를 마친 뒤 [턴 종료] 버튼을 누르세요.`;
           if (checkVictory()) return;
           advanceToNextAliveNation();
-          if (gameMode === 'online' && typeof window.syncGameStateOnline === 'function') {
+          if (isOnline && typeof window.syncGameStateOnline === 'function') {
             window.syncGameStateOnline(state);
           }
         }, 850);
+      } else if (nation.isAI && !amHost) {
+        document.getElementById('btn-end-turn').disabled = true;
+        document.getElementById('ui-footer-status').textContent = `${nation.name}(AI)가 방장 서버에서 턴을 진행 중입니다...`;
       }
     }
-
-    function runAITurn(nation) {
-      // 1. Prioritize Research Lab if affordable
-      if (nation.buildings.research_lab === 0) {
-        const lab = BUILDINGS.find(b => b.id === 'research_lab');
-        if (canAfford(nation, lab.cost)) {
-          payCost(nation, lab.cost);
-          nation.buildings.research_lab = 1;
-          addLog(`${nation.flag} ${nation.name}(AI): 연구소 건설 완료!`, 'cyan');
-        }
-      }
-
-      // 2. If lab built, try Tier 2 then Tier 1 upgrades
-      if (nation.buildings.research_lab > 0) {
-        for (const track of TECH_TRACKS) {
-          const lv = nation.tech[track.id];
-          if (lv === 1 && canAfford(nation, track.t2.cost)) {
-            payCost(nation, track.t2.cost);
-            nation.tech[track.id] = 2;
-            addLog(`${nation.flag} ${nation.name}(AI): [${track.t2.resultName}] 연구 완료! (${getModernCount(nation)}/5)`, 'amber');
-            if (checkVictory()) return;
-          } else if (lv === 0 && canAfford(nation, track.t1.cost)) {
-            payCost(nation, track.t1.cost);
-            nation.tech[track.id] = 1;
-            addLog(`${nation.flag} ${nation.name}(AI): [${track.t1.resultName}] 연구 완료!`, 'cyan');
-          }
-        }
-      }
-
-      // 3. Build helpful basic buildings (keep reserves safe)
-      const priority = ['farm', 'house', 'gold_panning', 'logging', 'quarry', 'steelworks', 'animal_farm'];
-      for (const bid of priority) {
-        const b = BUILDINGS.find(x => x.id === bid);
-        if (nation.buildings[bid] < 2 && canAfford(nation, b.cost)) {
-          // Ensure AI doesn't run out of money/food
-          payCost(nation, b.cost);
-          nation.buildings[bid] += 1;
-          addLog(`${nation.flag} ${nation.name}(AI): ${b.name} 건설`, 'gray');
-          break; // 1 basic building per AI turn to keep pacing fair
-        }
-      }
-    }
-
-    function endTurn() {
-      if (state.gameOver) return;
+// ... existing code ... -->
+    function selectViewingNation(idx) {
       playSfx('click');
-      if (checkVictory()) return;
-      advanceToNextAliveNation();
-      if (gameMode === 'online' && typeof window.syncGameStateOnline === 'function') {
-        window.syncGameStateOnline(state);
-      }
-    }
-
-    function advanceToNextAliveNation() {
-      const nCount = state.nations.length;
-      let nextIdx = state.turnIndex + 1;
-      let wrapped = false;
-
-      while (true) {
-        if (nextIdx >= nCount) {
-          nextIdx = 0;
-          wrapped = true;
-        }
-        if (state.nations[nextIdx].alive) {
-          state.turnIndex = nextIdx;
-          break;
-        }
-        nextIdx++;
-        if (nextIdx === state.turnIndex && !wrapped) break;
-      }
-
-      state.harvestedThisTurn = false;
-
-      if (wrapped) {
-        const completedRound = state.round;
-        state.round += 1;
-
-        // Decrement active event modifier duration
-        state.activeModifiers.forEach(m => m.roundsLeft -= 1);
-        state.activeModifiers = state.activeModifiers.filter(m => m.roundsLeft > 0);
-
-        // Every 2 rounds: Food Upkeep 30 + Event Card
-        if (completedRound % 2 === 0) {
-          triggerUpkeepAndEvent();
-          return; // Wait for modal close before beginning next turn
-        }
-      }
-
-      beginCurrentTurn();
-    }
-
-    function triggerUpkeepAndEvent() {
-      const details = [];
-      const eliminated = [];
-
-      // 1. Food Upkeep (from settings)
-      const upkeep = gameSettings.foodUpkeep;
-      state.nations.forEach(n => {
-        if (!n.alive) return;
-        n.resources.food -= upkeep;
-        if (n.resources.food <= 0 || n.resources.money <= 0) {
-          n.alive = false;
-          eliminated.push(`${n.flag} ${n.name} (식량/돈 고갈)`);
-          addLog(`💀 ${n.name} 탈락! (식량 ${upkeep} 유지비 미납)`, 'red');
-        }
-      });
-      details.push(`• 생존 국가 전체 식량 -${upkeep} 소비 완료`);
-
-      // 2. Draw Event Card (only from enabled events)
-      const activePool = EVENT_CARDS.filter(ev => gameSettings.enabledEvents[ev.id]);
-      if (activePool.length === 0) {
-        details.push(`• 활성화된 이벤트 카드가 없습니다.`);
-        document.getElementById('event-modal-icon').textContent = '🍽️';
-        document.getElementById('event-modal-title').textContent = '유지비 정산';
-        document.getElementById('event-modal-desc').textContent = `2라운드가 지나 식량 ${upkeep} 유지비를 소비했습니다.`;
-        document.getElementById('event-modal-details').innerHTML = details.map(d => `<div>${d}</div>`).join('');
-        document.getElementById('event-modal').classList.remove('hidden');
-        renderAll();
-        return;
-      }
-
-      const card = activePool[Math.floor(Math.random() * activePool.length)];
-      addLog(`⚠️ [이벤트 카드] ${card.name} 발동!`, 'amber');
-
-      if (card.id === 'bumper_harvest') {
-        playSfx('event_good');
-      } else {
-        playSfx('event_bad');
-      }
-
-      if (card.id === 'ice_age') {
-        state.activeModifiers.push({ id: 'ice_age', name: '빙하기', icon: '❄️', roundsLeft: 2 });
-        details.push(`• 효과: 2라운드 동안 식량·나무·동물 생산량 -5`);
-      } else if (card.id === 'mine_collapse') {
-        state.activeModifiers.push({ id: 'mine_collapse', name: '광산붕괴', icon: '💥', roundsLeft: 2 });
-        details.push(`• 효과: 2라운드 동안 철·금·돌 생산량 -5`);
-      } else if (card.id === 'bumper_harvest') {
-        state.nations.forEach(n => {
-          if (!n.alive) return;
-          n.resources.food += 20;
-        });
-        details.push(`• 효과: 모든 생존 국가 식량 +20`);
-      } else if (card.id === 'bad_harvest') {
-        state.nations.forEach(n => {
-          if (!n.alive) return;
-          n.resources.food -= 20;
-          if (n.resources.food <= 0) {
-            n.alive = false;
-            eliminated.push(`${n.flag} ${n.name} (흉년 식량 고갈)`);
-            addLog(`💀 ${n.name} 탈락! (흉년 식량 고갈)`, 'red');
-          }
-        });
-        details.push(`• 효과: 모든 생존 국가 식량 -20`);
-      } else if (card.id === 'economic_crisis') {
-        state.nations.forEach(n => {
-          if (!n.alive) return;
-          n.resources.money -= 20;
-          if (n.resources.money <= 0) {
-            n.alive = false;
-            eliminated.push(`${n.flag} ${n.name} (경제위기 자금 고갈)`);
-            addLog(`💀 ${n.name} 탈락! (경제위기 돈 고갈)`, 'red');
-          }
-        });
-        details.push(`• 효과: 모든 생존 국가 돈 -20`);
-      } else if (card.id === 'world_war') {
-        const aliveList = state.nations.filter(n => n.alive);
-        if (aliveList.length > 1) {
-          const minLabor = Math.min(...aliveList.map(n => n.resources.labor));
-          const target = aliveList.find(n => n.resources.labor === minLabor);
-          if (target) {
-            target.alive = false;
-            eliminated.push(`${target.flag} ${target.name} (노동력 최하위: ${minLabor})`);
-            addLog(`💀 ${target.name} 세계대전으로 추방! (노동력 ${minLabor})`, 'red');
-            details.push(`• 효과: 노동력 최하위 ${target.flag} ${target.name} 탈락`);
-          }
-        } else {
-          details.push(`• 생존 국가가 1개국 이하로 피해 없음`);
-        }
-      }
-
-      if (eliminated.length > 0) {
-        playSfx('eliminate');
-        details.push(`<span class="text-red-400 font-bold">• 탈락 국가: ${eliminated.join(', ')}</span>`);
-      }
-
-      document.getElementById('event-modal-icon').textContent = card.icon;
-      document.getElementById('event-modal-title').textContent = card.name;
-      document.getElementById('event-modal-desc').textContent = card.desc;
-      document.getElementById('event-modal-details').innerHTML = details.map(d => `<div>${d}</div>`).join('');
-      document.getElementById('event-modal').classList.remove('hidden');
-
+      viewingNationIndex = (idx === state.turnIndex) ? null : idx;
       renderAll();
-    }
-
-    function closeEventModal() {
-      document.getElementById('event-modal').classList.add('hidden');
-      if (checkVictory()) return;
-      // Ensure current turn nation is alive
-      if (!getCurrentNation().alive) {
-        const nextAlive = state.nations.findIndex(n => n.alive);
-        if (nextAlive !== -1) state.turnIndex = nextAlive;
-      }
-      beginCurrentTurn();
-    }
-
-    function checkVictory() {
-      // 1. All 5 modern buildings completed
-      const modernWinner = state.nations.find(n => n.alive && getModernCount(n) === 5);
-      if (modernWinner) {
-        showVictory(modernWinner, '모든 현대 건물 5/5 완성!');
-        return true;
-      }
-
-      // 2. Last nation standing
-      const aliveList = state.nations.filter(n => n.alive);
-      if (aliveList.length === 1) {
-        showVictory(aliveList[0], '최후의 생존 국가!');
-        return true;
-      }
-
-      // 3. All eliminated
-      if (aliveList.length === 0) {
-        state.gameOver = true;
-        document.getElementById('victory-icon').textContent = '💀';
-        document.getElementById('victory-title').textContent = '인류 멸망';
-        document.getElementById('victory-desc').textContent = '모든 국가가 자원 고갈 및 재앙으로 탈락했습니다.';
-        document.getElementById('victory-modal').classList.remove('hidden');
-        return true;
-      }
-      return false;
-    }
-
-    function showVictory(winner, reason) {
-      state.gameOver = true;
-      playSfx('victory');
-      addLog(`🏆 ${winner.flag} ${winner.name} 최종 승리! (${reason})`, 'amber');
-      document.getElementById('victory-icon').textContent = '🏆';
-      document.getElementById('victory-title').textContent = `${winner.flag} ${winner.name} 승리!`;
-      document.getElementById('victory-desc').textContent = `사유: ${reason} (총 ${state.round}라운드 소요)`;
-      document.getElementById('victory-stats').innerHTML = state.nations.map(n => `
-        <div class="flex items-center justify-between ${n.id === winner.id ? 'text-amber-300 font-bold' : 'text-gray-400'}">
-          <span>${n.flag} ${n.name} ${n.alive ? '' : '(탈락)'}</span>
-          <span>현대 건물 ${getModernCount(n)}/5 · 식량 ${n.resources.food} · 돈 ${n.resources.money}</span>
-        </div>
-      `).join('');
-      document.getElementById('victory-modal').classList.remove('hidden');
-    }
-
-    // ==================== PLAYER ACTIONS ====================
-    function buildBuilding(buildingId) {
-      const nation = getCurrentNation();
-      if (!isMyTurn()) {
-        showToast('내 턴이 아닙니다!');
-        return;
-      }
-      const b = BUILDINGS.find(x => x.id === buildingId);
-      if (b.maxCount && nation.buildings[buildingId] >= b.maxCount) return;
-      if (!canAfford(nation, b.cost)) {
-        playSfx('event_bad');
-        showToast('자원이 부족합니다!');
-        return;
-      }
-      payCost(nation, b.cost);
-      nation.buildings[buildingId] += 1;
-      playSfx(b.id === 'research_lab' ? 'research' : 'build');
-      addLog(`${nation.flag} ${nation.name}: [${b.name}] 건설 완료`, 'emerald');
-      showToast(`${b.icon} ${b.name} 건설 완료!`);
-      renderAll();
-      if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
-        window.syncGameStateOnline(state);
-      }
-    }
-
-    function upgradeTech(trackId, tier) {
-      const nation = getCurrentNation();
-      if (!isMyTurn()) {
-        showToast('내 턴이 아닙니다!');
-        return;
-      }
-      if (nation.buildings.research_lab === 0) {
-        playSfx('event_bad');
-        showToast('연구소를 먼저 건설하세요!');
-        return;
-      }
-      const track = TECH_TRACKS.find(t => t.id === trackId);
-      const spec = tier === 1 ? track.t1 : track.t2;
-      if (nation.tech[trackId] !== tier - 1) return;
-      if (!canAfford(nation, spec.cost)) {
-        playSfx('event_bad');
-        showToast('연구 자원이 부족합니다!');
-        return;
-      }
-      payCost(nation, spec.cost);
-      nation.tech[trackId] = tier;
-      playSfx('research');
-      addLog(`${nation.flag} ${nation.name}: [${spec.resultName}] 연구 완료!`, 'cyan');
-      showToast(`🔬 ${spec.resultName} 완성!`);
-      if (checkVictory()) return;
-      renderAll();
-      if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
-        window.syncGameStateOnline(state);
-      }
-    }
-
-    function switchTab(tab) {
-      playSfx('click');
-      state.activeTab = tab;
-      ['build', 'research', 'log'].forEach(t => {
-        const panel = document.getElementById(`tab-panel-${t}`);
-        const btn = document.getElementById(`tab-btn-${t}`);
-        if (t === tab) {
-          panel.classList.remove('hidden');
-          btn.className = 'flex-1 py-3 px-3 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border-b-2 border-amber-500 text-amber-400 bg-amber-500/5 transition';
-        } else {
-          panel.classList.add('hidden');
-          btn.className = 'flex-1 py-3 px-3 text-xs sm:text-sm font-bold flex items-center justify-center gap-2 border-b-2 border-transparent text-gray-400 hover:text-gray-200 transition';
-        }
-      });
-    }
-
-    function showRulesQuickModal() {
-      document.getElementById('rules-modal').classList.remove('hidden');
-    }
-
-    function confirmRestart() {
-      location.reload();
     }
 
     // ==================== RENDER FUNCTIONS ====================
     function renderAll() {
-      const nation = getCurrentNation();
-      const canControl = isMyTurn();
+      const activeNation = getCurrentNation();
+      const isPeeking = viewingNationIndex !== null && viewingNationIndex !== state.turnIndex && state.nations[viewingNationIndex];
+      const nation = isPeeking ? state.nations[viewingNationIndex] : activeNation;
+      const canControl = isMyTurn() && !isPeeking;
       const roundsUntilEvent = state.round % 2 === 1 ? 2 : 1;
 
       const endTurnBtn = document.getElementById('btn-end-turn');
       const footerStatus = document.getElementById('ui-footer-status');
-      if (endTurnBtn && !nation.isAI) {
-        endTurnBtn.disabled = !canControl || state.gameOver;
-        if (!canControl && window.onlineSession?.active) {
-          footerStatus.textContent = `⏳ 현재 ${nation.flag} ${nation.name}(${nation.roleLabel})의 턴입니다. 대기 중...`;
+      if (endTurnBtn && !activeNation.isAI) {
+        endTurnBtn.disabled = !isMyTurn() || state.gameOver;
+        if (isPeeking) {
+          footerStatus.textContent = `👀 [${nation.flag} ${nation.name}] 상황 열람 중 (현재 턴: ${activeNation.flag} ${activeNation.name})`;
+        } else if (!isMyTurn() && window.onlineSession?.active) {
+          footerStatus.textContent = `⏳ 현재 ${activeNation.flag} ${activeNation.name}(${activeNation.roleLabel})의 턴입니다. 상단 국가를 눌러 미리보기 가능!`;
         } else {
           footerStatus.textContent = `건설 또는 연구를 마친 뒤 [턴 종료] 버튼을 누르세요.`;
         }
@@ -1943,20 +1745,23 @@
         </span>
       `).join('');
 
-      // Nations Strip
+      // Nations Strip (클릭 시 해당 국가 상황 열람)
       const minLabor = Math.min(...state.nations.filter(n => n.alive).map(n => n.resources.labor));
       document.getElementById('ui-nations-strip').innerHTML = state.nations.map((n, idx) => {
         const isCurrent = idx === state.turnIndex && n.alive;
+        const isSelectedView = idx === (viewingNationIndex ?? state.turnIndex);
         const modernCount = getModernCount(n);
         const isLowestLabor = n.alive && n.resources.labor === minLabor;
         const dots = [0,1,2,3,4].map(i => `<span class="w-2 h-2 rounded-full ${i < modernCount ? 'bg-amber-400' : 'bg-zinc-700'}"></span>`).join('');
         return `
-          <div class="rounded-lg p-2.5 border transition ${
+          <button type="button" onclick="selectViewingNation(${idx})" class="text-left rounded-lg p-2.5 border transition cursor-pointer ${
             !n.alive
               ? 'bg-zinc-950/60 border-zinc-800 opacity-45 grayscale'
               : isCurrent
                 ? 'bg-zinc-900 border-amber-500 active-turn-card'
-                : 'bg-zinc-900/70 border-zinc-800'
+                : isSelectedView
+                  ? 'bg-cyan-950/30 border-cyan-400 ring-1 ring-cyan-400/60'
+                  : 'bg-zinc-900/70 border-zinc-800 hover:border-zinc-500'
           }">
             <div class="flex items-center justify-between gap-1">
               <div class="flex items-center gap-1.5 truncate">
@@ -1969,13 +1774,13 @@
               <span class="${isLowestLabor ? 'text-red-400 font-bold' : 'text-gray-400'}">노동 ${n.resources.labor}${isLowestLabor ? '⚠️' : ''}</span>
               <span class="flex items-center gap-1">${dots}</span>
             </div>
-          </div>
+          </button>
         `;
       }).join('');
 
       // Turn Header
       document.getElementById('ui-turn-flag').textContent = nation.flag;
-      document.getElementById('ui-turn-name').textContent = nation.name;
+      document.getElementById('ui-turn-name').textContent = isPeeking ? `${nation.name} (미리보기)` : nation.name;
       document.getElementById('ui-turn-role').textContent = nation.roleLabel || (nation.isAI ? 'AI' : 'PLAYER');
       document.getElementById('ui-turn-progress').textContent = `${getModernCount(nation)}/5`;
       document.getElementById('ui-turn-lab').textContent = nation.buildings.research_lab > 0 ? '건설됨 ✅' : '미건설';
