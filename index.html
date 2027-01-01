@@ -435,7 +435,15 @@
 
     const appId = typeof __app_id !== 'undefined' ? __app_id : 'extinction-board-game';
     // ★ Vercel 등 외부에서 다른 사람과 인터넷 연동하려면 아래 null 대신 본인의 Firebase 웹 앱 설정 객체를 넣으세요.
-    const MANUAL_FIREBASE_CONFIG = null;
+    const MANUAL_FIREBASE_CONFIG = {
+      apiKey: "AIzaSyDcgRjnTEMKFkC_1DpeNxHX_mdBGpd2kO8",
+      authDomain: "extinction-game.firebaseapp.com",
+      projectId: "extinction-game",
+      storageBucket: "extinction-game.firebasestorage.app",
+      messagingSenderId: "875002662306",
+      appId: "1:875002662306:web:25ac72b68e876920c476fb",
+      measurementId: "G-ZTWQ4CPYRK"
+    };
     const rawConfig = typeof __firebase_config !== 'undefined'
       ? JSON.parse(__firebase_config)
       : MANUAL_FIREBASE_CONFIG;
