@@ -1160,8 +1160,14 @@
     function isMyTurn() {
       const nation = getCurrentNation();
       if (!nation || !nation.alive || nation.isAI) return false;
-      if (window.onlineSession && window.onlineSession.active) {
-        return nation.roleLabel === window.onlineSession.myRoleLabel;
+      if (gameMode === 'online' && window.onlineSession && window.onlineSession.active) {
+        if (window.onlineSession.myNationId && nation.id === window.onlineSession.myNationId) {
+          return true;
+        }
+        if (window.onlineSession.myRoleLabel && nation.roleLabel === window.onlineSession.myRoleLabel) {
+          return true;
+        }
+        return false;
       }
       return true;
     }
