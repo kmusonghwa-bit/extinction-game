@@ -1541,25 +1541,32 @@
         return;
       }
 
-      // Harvest resources at start of turn
-      const y = calculateNationYield(nation);
-      const gained = [];
-      Object.entries(y).forEach(([k, v]) => {
-        if (v > 0) {
-          nation.resources[k] += v;
-          const r = RESOURCES.find(x => x.key === k);
-          gained.push(`${r.name}+${v}`);
-        }
-      });
+      // Harvest resources at start of turn (only once per turn)
+      if (!state.harvestedThisTurn) {
+        const y = calculateNationYield(nation);
+        const gained = [];
+        Object.entries(y).forEach(([k, v]) => {
+          if (v > 0) {
+            nation.resources[k] += v;
+            const r = RESOURCES.find(x => x.key === k);
+            gained.push(`${r.name}+${v}`);
+          }
+        });
+        state.harvestedThisTurn = true;
 
-      const note = document.getElementById('ui-turn-income-note');
-      if (gained.length > 0) {
-        addLog(`${nation.flag} ${nation.name} 수확: ${gained.join(', ')}`, 'emerald');
-        note.textContent = `이번 턴 수확: ${gained.join(', ')}`;
-        note.classList.remove('hidden');
-        if (!nation.isAI) playSfx('turn');
-      } else {
-        note.textContent = `보유 건물이 없어 생산된 자원이 없습니다.`;
+        const note = document.getElementById('ui-turn-income-note');
+        if (gained.length > 0) {
+          addLog(`${nation.flag} ${nation.name} 수확: ${gained.join(', ')}`, 'emerald');
+          note.textContent = `이번 턴 수확: ${gained.join(', ')}`;
+          note.classList.remove('hidden');
+          if (!nation.isAI) playSfx('turn');
+        } else {
+          note.textContent = `보유 건물이 없어 생산된 자원이 없습니다.`;
+        }
+
+        if (gameMode === 'online' && typeof window.syncGameStateOnline === 'function') {
+          window.syncGameStateOnline(state);
+        }
       }
 
       renderAll();
@@ -1650,6 +1657,8 @@
         nextIdx++;
         if (nextIdx === state.turnIndex && !wrapped) break;
       }
+
+      state.harvestedThisTurn = false;
 
       if (wrapped) {
         const completedRound = state.round;
