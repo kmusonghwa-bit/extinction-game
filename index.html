@@ -659,8 +659,24 @@
       if (typeof state !== 'undefined') {
         const prevTurn = state.turnIndex;
         const prevRound = state.round;
+        const prevAlertId = state.lastAlert ? state.lastAlert.id : null;
+        const wasGameOver = state.gameOver;
+
         Object.assign(state, remoteState);
         if (typeof renderAll === 'function') renderAll();
+
+        // 다른 플레이어 화면에서도 탈락 등 전체 공지 알림 표시
+        if (state.lastAlert && state.lastAlert.id !== prevAlertId) {
+          if (typeof showToast === 'function') showToast(state.lastAlert.msg);
+          if (state.lastAlert.type === 'eliminate' && typeof playSfx === 'function') {
+            playSfx('eliminate');
+          }
+        }
+
+        // 다른 플레이어 화면에서도 승리 팝업이 동시에 뜨도록 처리
+        if (state.gameOver && !wasGameOver && typeof showVictoryModalFromState === 'function') {
+          showVictoryModalFromState();
+        }
 
         // 방장(Host)이 다른 플레이어로부터 AI 턴을 넘겨받았을 때 자동으로 AI 턴을 실행
         if (window.onlineSession && window.onlineSession.isHost && !state.gameOver) {
@@ -1144,6 +1160,8 @@
       activeModifiers: [], // { id, name, icon, turnsLeft (in rounds) }
       logs: [],
       gameOver: false,
+      winnerInfo: null, // 전원 승리 팝업 동기화용
+      lastAlert: null,  // { id, msg, type } 전원 탈락 알림 동기화용
       activeTab: 'build',
       harvestedThisTurn: false
     };
@@ -1410,6 +1428,8 @@
       state.activeModifiers = [];
       state.logs = [];
       state.gameOver = false;
+      state.winnerInfo = null;
+      state.lastAlert = null;
       state.harvestedThisTurn = false;
       viewingNationIndex = null;
 
@@ -1527,6 +1547,7 @@
     function triggerUpkeepAndEvent() {
       const details = [];
       const upkeep = gameSettings.foodUpkeep;
+      const eliminatedNames = [];
       if (upkeep > 0) {
         state.nations.filter(n => n.alive).forEach(n => {
           n.resources.food -= upkeep;
@@ -1534,12 +1555,19 @@
             n.alive = false;
             n.resources.food = 0;
             playSfx('eliminate');
+            eliminatedNames.push(`${n.flag} ${n.name}`);
             details.push(`${n.flag} ${n.name}: 식량 고갈로 멸망!`);
             addLog(`☠️ ${n.flag} ${n.name}이(가) 식량 부족으로 멸망했습니다.`, 'red');
           } else {
             details.push(`${n.flag} ${n.name}: 식량 -${upkeep} (잔여 ${n.resources.food})`);
           }
         });
+      }
+
+      if (eliminatedNames.length > 0) {
+        const msg = `☠️ 탈락 발생: ${eliminatedNames.join(', ')} (식량 고갈)`;
+        state.lastAlert = { id: Date.now() + Math.random(), msg, type: 'eliminate' };
+        showToast(msg);
       }
 
       const enabled = EVENT_CARDS.filter(ev => gameSettings.enabledEvents[ev.id]);
@@ -1571,6 +1599,9 @@
           if (lowest) {
             lowest.alive = false;
             playSfx('eliminate');
+            const msg = `⚔️ 탈락 발생: ${lowest.flag} ${lowest.name} (세계대전 최하위)`;
+            state.lastAlert = { id: Date.now() + Math.random(), msg, type: 'eliminate' };
+            showToast(msg);
             details.push(`⚔️ ${lowest.flag} ${lowest.name} 노동력 최하위로 탈락!`);
           }
         }
@@ -1578,6 +1609,9 @@
         document.getElementById('event-modal-details').innerHTML = details.map(d => `<div>• ${d}</div>`).join('');
         document.getElementById('event-modal').classList.remove('hidden');
         renderAll();
+        if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
+          window.syncGameStateOnline(state);
+        }
         return;
       }
 
@@ -1615,13 +1649,27 @@
         : ['house', 'steelworks', 'gold_panning', 'logging', 'quarry', 'farm', 'animal_farm'];
       for (const bid of priority) {
         const b = BUILDINGS.find(x => x.id === bid);
-        if (b && !(b.maxCount && nation.buildings[bid] >= b.maxCount) && canAfford(nation, b.cost)) {
+        if (b && canAfford(nation, b.cost)) {
           payCost(nation, b.cost);
           nation.buildings[bid] = (nation.buildings[bid] || 0) + 1;
-          addLog(`${nation.flag} ${nation.name}(AI): ${b.icon} ${b.name} 건설`, 'gray');
-          break;
+          addLog(`${nation.flag} ${nation.name}(AI): ${b.icon} ${b.name} 건설`, 'amber');
+          return;
         }
       }
+    }
+
+    function showVictoryModalFromState() {
+      if (!state.winnerInfo) return;
+      playSfx('victory');
+      document.getElementById('victory-title').textContent = state.winnerInfo.title;
+      document.getElementById('victory-desc').textContent = state.winnerInfo.desc;
+      document.getElementById('victory-stats').innerHTML = state.nations.map(n => `
+        <div class="flex items-center justify-between">
+          <span>${n.flag} ${n.name} (${n.roleLabel || 'AI'})</span>
+          <span class="${n.alive ? 'text-amber-400' : 'text-red-400'}">${n.alive ? `현대 ${getModernCount(n)}/5 · 식량 ${n.resources.food}` : '멸망'}</span>
+        </div>
+      `).join('');
+      document.getElementById('victory-modal').classList.remove('hidden');
     }
 
     function checkVictory() {
@@ -1631,18 +1679,13 @@
       if (!winner) return false;
 
       state.gameOver = true;
-      playSfx('victory');
-      document.getElementById('victory-title').textContent = `${winner.flag} ${winner.name} 승리!`;
-      document.getElementById('victory-desc').textContent = techWinner
-        ? '5개 분야의 모든 현대 건물을 완성하여 인류의 미래를 확보했습니다!'
-        : '치열한 생존 경쟁 끝에 최후의 생존 국가가 되었습니다!';
-      document.getElementById('victory-stats').innerHTML = state.nations.map(n => `
-        <div class="flex items-center justify-between">
-          <span>${n.flag} ${n.name} (${n.roleLabel || 'AI'})</span>
-          <span class="${n.alive ? 'text-amber-400' : 'text-red-400'}">${n.alive ? `현대 ${getModernCount(n)}/5 · 식량 ${n.resources.food}` : '멸망'}</span>
-        </div>
-      `).join('');
-      document.getElementById('victory-modal').classList.remove('hidden');
+      state.winnerInfo = {
+        title: `${winner.flag} ${winner.name} 승리!`,
+        desc: techWinner
+          ? '5개 분야의 모든 현대 건물을 완성하여 인류의 미래를 확보했습니다!'
+          : '치열한 생존 경쟁 끝에 최후의 생존 국가가 되었습니다!'
+      };
+      showVictoryModalFromState();
       if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
         window.syncGameStateOnline(state);
       }
