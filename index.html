@@ -621,25 +621,37 @@
     window.updateOnlineMyNation = async function(nationId) {
       window.onlineSession.myNationId = nationId;
       if (!window.onlineSession.active || !window.onlineSession.roomCode) return;
-      const me = window.onlineSession.players[window.onlineSession.playerId];
-      if (me) {
-        me.nationId = nationId;
-      } else {
-        window.onlineSession.players[window.onlineSession.playerId] = {
-          id: window.onlineSession.playerId,
-          role: window.onlineSession.myRoleLabel,
-          isHost: window.onlineSession.isHost,
-          nationId
-        };
-      }
+      const myData = {
+        id: window.onlineSession.playerId,
+        role: window.onlineSession.myRoleLabel,
+        isHost: window.onlineSession.isHost,
+        nationId
+      };
+      window.onlineSession.players[window.onlineSession.playerId] = myData;
       renderOnlinePlayersList();
       if (fbDb && fbUser) {
         const roomRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'rooms', window.onlineSession.roomCode);
+        // 내 플레이어 필드만 개별 업데이트하여 다른 플레이어의 국가 선택을 덮어쓰지 않도록 방지
         await setDoc(roomRef, {
-          players: window.onlineSession.players,
+          players: {
+            [window.onlineSession.playerId]: myData
+          },
           updatedAt: Date.now()
         }, { merge: true });
       }
+    };
+
+    window.fetchLatestOnlinePlayers = async function() {
+      if (!window.onlineSession.active || !window.onlineSession.roomCode || !fbDb || !fbUser) {
+        return window.onlineSession.players || {};
+      }
+      const roomRef = doc(fbDb, 'artifacts', appId, 'public', 'data', 'rooms', window.onlineSession.roomCode);
+      const snap = await getDoc(roomRef);
+      if (snap.exists() && snap.data().players) {
+        window.onlineSession.players = snap.data().players;
+        renderOnlinePlayersList();
+      }
+      return window.onlineSession.players || {};
     };
 
     function setupLocalChannel(code) {
@@ -674,8 +686,10 @@
         }
 
         // 다른 플레이어 화면에서도 승리 팝업이 동시에 뜨도록 처리
-        if (state.gameOver && !wasGameOver && typeof showVictoryModalFromState === 'function') {
-          showVictoryModalFromState();
+        if (state.gameOver && !wasGameOver) {
+          if (typeof showVictoryModalFromState === 'function') {
+            showVictoryModalFromState();
+          }
         }
 
         // 방장(Host)이 다른 플레이어로부터 AI 턴을 넘겨받았을 때 자동으로 AI 턴을 실행
@@ -1369,7 +1383,7 @@
       }).join('');
     }
 
-    function startGame() {
+    async function startGame() {
       playSfx('click');
       const isOnline = gameMode === 'online' && window.onlineSession && window.onlineSession.active;
       if (isOnline && !window.onlineSession.isHost) {
@@ -1379,8 +1393,12 @@
 
       const roleByNation = {};
       if (isOnline) {
-        Object.values(window.onlineSession.players || {}).forEach(p => {
-          roleByNation[p.nationId] = p.role;
+        // 시작 직전 Firebase에서 최신 참가자 및 국가 선택 정보를 다시 불러옴
+        const latestPlayers = typeof window.fetchLatestOnlinePlayers === 'function'
+          ? await window.fetchLatestOnlinePlayers()
+          : (window.onlineSession.players || {});
+        Object.values(latestPlayers).forEach(p => {
+          if (p.nationId) roleByNation[p.nationId] = p.role;
         });
       }
 
@@ -1570,6 +1588,9 @@
         showToast(msg);
       }
 
+      // 식량 고갈로 최후의 1국만 남았으면 이벤트 모달 없이 즉시 승리 처리
+      if (checkVictory()) return;
+
       const enabled = EVENT_CARDS.filter(ev => gameSettings.enabledEvents[ev.id]);
       if (enabled.length > 0 && state.nations.filter(n => n.alive).length > 1) {
         const ev = enabled[Math.floor(Math.random() * enabled.length)];
@@ -1659,7 +1680,18 @@
     }
 
     function showVictoryModalFromState() {
-      if (!state.winnerInfo) return;
+      if (!state.winnerInfo) {
+        const alive = (state.nations || []).filter(n => n.alive);
+        const techWinner = alive.find(n => getModernCount(n) >= 5);
+        const winner = techWinner || alive[0];
+        if (!winner) return;
+        state.winnerInfo = {
+          title: `${winner.flag} ${winner.name} 승리!`,
+          desc: techWinner
+            ? '5개 분야의 모든 현대 건물을 완성하여 인류의 미래를 확보했습니다!'
+            : '치열한 생존 경쟁 끝에 최후의 생존 국가가 되었습니다!'
+        };
+      }
       playSfx('victory');
       document.getElementById('victory-title').textContent = state.winnerInfo.title;
       document.getElementById('victory-desc').textContent = state.winnerInfo.desc;
@@ -1685,6 +1717,7 @@
           ? '5개 분야의 모든 현대 건물을 완성하여 인류의 미래를 확보했습니다!'
           : '치열한 생존 경쟁 끝에 최후의 생존 국가가 되었습니다!'
       };
+      renderAll();
       showVictoryModalFromState();
       if (window.onlineSession?.active && typeof window.syncGameStateOnline === 'function') {
         window.syncGameStateOnline(state);
